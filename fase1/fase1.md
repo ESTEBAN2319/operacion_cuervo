@@ -1,6 +1,6 @@
 # Fase 1: El rastro en los registros
 
-## 1. Descripcion del problema
+## 1. Descripción del problema
 
 Durante la noche un atacante logro entrar a un servidor de la empresa. La unica evidencia disponible es el registro de autenticacion `fase1.log`: cientos de lineas donde se mezclan inicios de sesion legitimos, ruido (`CRON`), lineas corruptas y el rastro de un ataque por fuerza bruta.
 
