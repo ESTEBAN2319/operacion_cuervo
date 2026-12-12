@@ -6,6 +6,7 @@
 #include <string>
 #include <array>
 #include <cstdint>
+#include <regex>
 
 struct RegistroUsuario {
     std::string usuario;
@@ -116,17 +117,20 @@ int main() {
 
     std::vector<RegistroUsuario> registros;
     std::string linea;
+    // usuario : salt : hash hex. Compilado una vez, no dentro del bucle.
+    const std::regex reDump(R"(^([^:]+):([^:]+):([0-9a-fA-F]+)$)");
+    const std::regex reBackdoor(R"(redcrow|_bk)", std::regex_constants::icase);
+
     while (std::getline(archivoDump, linea)) {
         limpiarLinea(linea);
         if (linea.empty()) continue;
 
-        size_t pos1 = linea.find(':');
-        size_t pos2 = linea.find(':', pos1 + 1);
-        if (pos1 != std::string::npos && pos2 != std::string::npos) {
+        std::smatch m;
+        if (std::regex_match(linea, m, reDump)) {
             RegistroUsuario reg;
-            reg.usuario = linea.substr(0, pos1);
-            reg.salt = linea.substr(pos1 + 1, pos2 - pos1 - 1);
-            reg.hashObjetivo = linea.substr(pos2 + 1);
+            reg.usuario = m[1];
+            reg.salt = m[2];
+            reg.hashObjetivo = m[3];
             registros.push_back(reg);
         }
     }
@@ -158,9 +162,7 @@ int main() {
     int cuentasVulnerables = 0;
 
     for (const auto& reg : registros) {
-        bool esBackdoor = (reg.usuario.find("redcrow") != std::string::npos ||
-                           reg.usuario.find("crow") != std::string::npos ||
-                           reg.usuario.find("bk") != std::string::npos);
+        bool esBackdoor = std::regex_search(reg.usuario, reBackdoor);
 
         for (const auto& pass : diccionario) {
             // Probamos tanto salt + password como password + salt

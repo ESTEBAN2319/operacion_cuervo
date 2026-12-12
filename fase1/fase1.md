@@ -33,9 +33,9 @@ o+Mo:~yG3oh/4`Zy4NRz"{83_`4]^^WxJ8NEeXK27_XqK3U
 Nov 03 06:44:36 server CRON[2829]: session opened for user root
 ```
 
-Las dos primeras son el ataque. La tercera es ruido corrupto. La cuarta es `CRON`: se descarta porque no contiene `sshd`.
+Las dos primeras son el ataque: coinciden con el regex de `sshd` + `Failed`/`Accepted`. La tercera es ruido corrupto y la cuarta es `CRON`: ninguna encaja en el patron y se descartan.
 
-El formato syslog del inicio de linea (`Nov 03 03:35:59`) coloca `HH:MM` en la posicion 7, con longitud 5. Por eso el programa usa `linea.substr(7, 5)` y reporta `03:35`.
+El formato syslog (`Nov 03 03:35:59`) se captura con un `std::regex` compilado una vez: el grupo 1 es `HH:MM`, el 2 `Failed|Accepted`, el 3 el usuario y el 4 la IP. Por eso el informe reporta `03:35` sin depender de `substr(7, 5)`.
 
 ## 3. Resultados
 
@@ -61,7 +61,7 @@ Lineas corruptas/ruido filtradas: 23
 
 ## 4. Implementacion
 
-Requisitos cubiertos: C++ estandar, `ifstream`, `find` / `substr`, contenedor STL (`map` y `vector`), `Makefile`, informe por consola.
+Requisitos cubiertos: C++ estandar, `ifstream`, analisis con `std::regex`, contenedor STL (`map` y `vector`), `Makefile`, informe por consola.
 
 Compilacion y ejecucion (el binario busca `fase1.log` en el directorio actual):
 
@@ -71,7 +71,12 @@ make
 ./analizar_log
 ```
 
-En Windows, el ejecutable puede llamarse `analizar_log.exe`.
+En Windows, si `make` no esta en el PATH:
+
+```
+g++ -std=c++17 -Wall -Wextra -O2 -o analizar_log.exe main.cpp
+.\analizar_log.exe
+```
 
 ### 4.1. Por que `std::map` y no un `vector` para los fallos
 
@@ -81,17 +86,20 @@ Un `vector` de pares `(IP, contador)` obligaria a recorrer toda la lista en cada
 
 ```mermaid
 flowchart TD
-  A[Leer linea] --> B{Longitud menor a 30 o sin sshd?}
-  B -->|Si| C[Ruido o corrupta]
-  B -->|No| D{Failed o Accepted?}
-  D -->|Failed| E[map: IP += 1]
-  D -->|Accepted| F[vector: IP, usuario, hora]
-  D -->|Otra| G[Ignorar]
-  E --> H[Siguiente linea]
-  F --> H
-  C --> H
-  H --> I[Cruzar Accepted con el map]
-  I --> J[IP con mas fallos y un exito]
+  A[Leer linea] --> B{Coincide reAuth?}
+  B -->|No| C{Corta o sin sshd?}
+  C -->|Si| D[Ruido o corrupta]
+  C -->|No| E[Ignorar]
+  B -->|Si| F[Grupos: hora, Failed/Accepted, usuario, IP]
+  F --> G{Failed?}
+  G -->|Si| H[map: IP += 1]
+  G -->|No| I[vector: IP, usuario, hora]
+  D --> J[Siguiente linea]
+  E --> J
+  H --> J
+  I --> J
+  J --> K[Cruzar Accepted con el map]
+  K --> L[IP con mas fallos y un exito]
 ```
 
 ## 5. Codigo fuente comentado
@@ -111,41 +119,25 @@ std::map<std::string, int> intentosFallidos;
 std::vector<AccesoExitoso> accesosAceptados;
 ```
 
-**Filtro de ruido.** Una linea valida de `sshd` es larga y contiene esa etiqueta. Asi se eliminan basura truncada y tareas `CRON`.
+**Filtro y extraccion con** `std::regex`**.** El patron se compila una vez, fuera del `while`. Si la linea no encaja (CRON, basura, truncada), se descarta; las cortas o sin `sshd` suman al contador de ruido. Los grupos 1–4 son hora, tipo, usuario e IP.
 
 ```cpp
-if (linea.length() < 30 || linea.find("sshd") == std::string::npos) {
-    lineasCorruptas++;
+const std::regex reAuth(
+    R"(\w{3}\s+\d{1,2}\s+(\d{2}:\d{2}):\d{2}\s+\S+\s+sshd\[\d+\]:\s+(Failed|Accepted) password for (.+?) from ([\d.]+) port \d+)"
+);
+
+std::smatch m;
+if (!std::regex_search(linea, m, reAuth)) {
+    if (linea.length() < 30 || linea.find("sshd") == std::string::npos) {
+        lineasCorruptas++;
+    }
     continue;
 }
 
-bool esFallo = (linea.find("Failed password for ") != std::string::npos);
-bool esExito = (linea.find("Accepted password for ") != std::string::npos);
-if (!esFallo && !esExito) {
-    continue;
-}
-```
-
-**Extraccion con** `find` **y** `substr`**.** Entre `"Failed/Accepted password for "` y `" from "` esta el usuario; entre `" from "` y `" port "` esta la IP. Si falta un marcador, la linea esta truncada y se cuenta como corrupta.
-
-```cpp
-std::string hora = linea.substr(7, 5); // "Nov 03 03:35:59" -> "03:35"
-
-std::string marcadorUsuario = esFallo ? "Failed password for "
-                                      : "Accepted password for ";
-size_t posInicioUser = linea.find(marcadorUsuario);
-size_t posFrom = linea.find(" from ", posInicioUser);
-size_t posPort = linea.find(" port ", posFrom);
-
-if (posInicioUser == std::string::npos || posFrom == std::string::npos
-    || posPort == std::string::npos) {
-    lineasCorruptas++;
-    continue;
-}
-
-posInicioUser += marcadorUsuario.length();
-std::string usuario = linea.substr(posInicioUser, posFrom - posInicioUser);
-std::string ip = linea.substr(posFrom + 6, posPort - (posFrom + 6));
+const std::string hora = m[1];      // "03:35"
+const bool esFallo = (m[2] == "Failed");
+const std::string usuario = m[3];
+const std::string ip = m[4];
 ```
 
 **Cruce.** Recorremos los accesos aceptados. Si esa IP tiene fallos en el `map`, comparamos el contador. Nos quedamos con el maximo: en este log, `111.248.214.193` con 379 fallos.

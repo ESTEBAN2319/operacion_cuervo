@@ -3,6 +3,7 @@
 #include <string>
 #include <map>
 #include <vector>
+#include <regex>
 
 // Estructura para almacenar los datos de un acceso exitoso
 struct AccesoExitoso {
@@ -26,47 +27,30 @@ int main() {
     std::string linea;
     int lineasCorruptas = 0;
 
+    // Patron compilado una sola vez (fuera del bucle). Grupos:
+    // 1 = HH:MM, 2 = Failed|Accepted, 3 = usuario, 4 = IP
+    const std::regex reAuth(
+        R"(\w{3}\s+\d{1,2}\s+(\d{2}:\d{2}):\d{2}\s+\S+\s+sshd\[\d+\]:\s+(Failed|Accepted) password for (.+?) from ([\d.]+) port \d+)"
+    );
+
     while (std::getline(archivo, linea)) {
-        // 1. Filtrar ruido y lineas corruptas/truncadas
-        // Una linea valida de sshd debe tener al menos la hora al inicio y "sshd" + "password for "
-        if (linea.length() < 30 || linea.find("sshd") == std::string::npos) {
-            lineasCorruptas++;
+        std::smatch m;
+        if (!std::regex_search(linea, m, reAuth)) {
+            // Ruido CRON, lineas truncadas o basura: no encajan en el patron sshd
+            if (linea.length() < 30 || linea.find("sshd") == std::string::npos) {
+                lineasCorruptas++;
+            }
             continue;
         }
 
-        bool esFallo = (linea.find("Failed password for ") != std::string::npos);
-        bool esExito = (linea.find("Accepted password for ") != std::string::npos);
+        const std::string hora = m[1];
+        const bool esFallo = (m[2] == "Failed");
+        const std::string usuario = m[3];
+        const std::string ip = m[4];
 
-        if (!esFallo && !esExito) {
-            continue; // Ignoramos otras lineas validas de sshd si las hubiera
-        }
-
-        // 2. Extraer la hora en formato HH:MM
-        // Formato inicio: "Nov 03 03:35:59 ..." -> HH:MM esta en la posicion 7 con longitud 5
-        std::string hora = linea.substr(7, 5);
-
-        // 3. Extraer usuario e IP usando find y substr
-        std::string marcadorUsuario = esFallo ? "Failed password for " : "Accepted password for ";
-        size_t posInicioUser = linea.find(marcadorUsuario);
-        size_t posFrom = linea.find(" from ", posInicioUser);
-        size_t posPort = linea.find(" port ", posFrom);
-
-        // Si falta alguno de estos marcadores, la linea esta truncada/corrupta
-        if (posInicioUser == std::string::npos || posFrom == std::string::npos || posPort == std::string::npos) {
-            lineasCorruptas++;
-            continue;
-        }
-
-        posInicioUser += marcadorUsuario.length();
-        std::string usuario = linea.substr(posInicioUser, posFrom - posInicioUser);
-
-        size_t posInicioIP = posFrom + 6; // Longitud de " from " es 6
-        std::string ip = linea.substr(posInicioIP, posPort - posInicioIP);
-
-        // 4. Registrar en los contenedores STL correspondientes
         if (esFallo) {
             intentosFallidos[ip]++;
-        } else if (esExito) {
+        } else {
             accesosAceptados.push_back({ip, usuario, hora});
         }
     }

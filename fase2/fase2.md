@@ -26,7 +26,7 @@ En este fichero el primer byte cifrado es `0x30`. La clave `concierto` empieza p
 
 El programa no recibe la clave por argumento. Recorre las 539 entradas del diccionario, descifra el fichero de 271 bytes con cada una y acepta un candidato solo cuando se cumplen las dos condiciones a la vez:
 
-1. el texto contiene la subcadena `FASE3-`;
+1. un `std::regex` `FASE3-[A-Za-z0-9]+` extrae el codigo;
 2. mas del 95 % de los bytes son ASCII imprimible (`0x20`–`0x7E`) o un salto de linea, retorno de carro o tabulador.
 
 Las dos condiciones se exigen a la vez. El umbral del 95 % deja pasar 394 palabras incorrectas cuyo resultado sigue siendo basura. La marca `FASE3-` aparece en una unica descifracion.
@@ -70,7 +70,7 @@ Firmado: RedCrow
 
 ## 4. Implementacion
 
-Requisitos cubiertos: C++ estandar, XOR de palabra clave implementado en el propio programa (sin librerias de cifrado), lectura del binario y del diccionario con `ifstream`, prueba automatica de todas las palabras y informe por consola con la clave y el mensaje.
+Requisitos cubiertos: C++ estandar, XOR de palabra clave implementado en el propio programa (sin librerias de cifrado), lectura del binario y del diccionario con `ifstream`, `std::regex` para el codigo `FASE3-XXXXXX`, prueba automatica de todas las palabras e informe por consola con la clave y el mensaje.
 
 Compilacion y ejecucion (el binario busca `fase2.bin` y `diccionario_fase2.txt` en el directorio actual):
 
@@ -80,7 +80,12 @@ make
 ./descifrar_xor
 ```
 
-En Windows, el ejecutable puede llamarse `descifrar_xor.exe`.
+En Windows, si `make` no esta en el PATH:
+
+```
+g++ -std=c++17 -Wall -Wextra -O2 -o descifrar_xor.exe main.cpp
+.\descifrar_xor.exe
+```
 
 ### 4.1. Por que el codigo `FASE3-` ademas del porcentaje
 
@@ -92,7 +97,7 @@ Un porcentaje alto de ASCII solo dice que casi todos los bytes estan en el rango
 flowchart TD
   A[Leer fase2.bin en binario] --> B[Leer palabra del diccionario]
   B --> C[XOR ciclico: byte i con clave i % longitud]
-  C --> D{Hay FASE3- y mas del 95% imprimible?}
+  C --> D{Regex FASE3-XXXXXX y mas del 95% imprimible?}
   D -->|Si| E[Imprimir clave, codigo y mensaje]
   D -->|No| F[Siguiente palabra]
   F --> B
@@ -133,18 +138,15 @@ if ((c >= 32 && c <= 126) || c == '\n' || c == '\r' || c == '\t') {
 return (static_cast<double>(imprimibles) / texto.size()) > 0.95;
 ```
 
-**Codigo de la fase siguiente.** Busca `FASE3-` y alarga el token mientras el caracter sea alfanumerico. Si la marca no esta, la funcion devuelve cadena vacia y esa clave queda descartada.
+**Codigo de la fase siguiente.** Un `std::regex` con `FASE3-[A-Za-z0-9]+` extrae el token. Es `static` para no recompilar el patron en cada palabra del diccionario. Si no hay coincidencia, la clave se descarta.
 
 ```cpp
-const std::string prefijo = "FASE3-";
-size_t pos = texto.find(prefijo);
-if (pos == std::string::npos) return "";
-
-size_t fin = pos + prefijo.size();
-while (fin < texto.size() && std::isalnum(static_cast<unsigned char>(texto[fin]))) {
-    ++fin;
+static const std::regex reCodigo(R"(FASE3-[A-Za-z0-9]+)");
+std::smatch m;
+if (std::regex_search(texto, m, reCodigo)) {
+    return m.str();
 }
-return texto.substr(pos, fin - pos);
+return "";
 ```
 
 **Ataque de diccionario.** Cada linea es una clave. Se quita el `\r` final por si el diccionario viene en CRLF. Solo se imprime el candidato que trae codigo y supera el filtro de legibilidad.

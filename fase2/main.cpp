@@ -2,7 +2,7 @@
 #include <fstream>
 #include <vector>
 #include <string>
-#include <cctype>
+#include <regex>
 
 /**
  * Carga un fichero binario completo en un vector de bytes.
@@ -48,17 +48,15 @@ bool esTextoLegible(const std::string& texto) {
 
 /**
  * Extrae el token con formato FASE3-XXXXXX del mensaje descifrado.
+ * El regex se construye static para no recompilarlo en cada palabra del diccionario.
  */
 std::string extraerCodigoFase3(const std::string& texto) {
-    const std::string prefijo = "FASE3-";
-    size_t pos = texto.find(prefijo);
-    if (pos == std::string::npos) return "";
-
-    size_t fin = pos + prefijo.size();
-    while (fin < texto.size() && std::isalnum(static_cast<unsigned char>(texto[fin]))) {
-        ++fin;
+    static const std::regex reCodigo(R"(FASE3-[A-Za-z0-9]+)");
+    std::smatch m;
+    if (std::regex_search(texto, m, reCodigo)) {
+        return m.str();
     }
-    return texto.substr(pos, fin - pos);
+    return "";
 }
 
 int main() {
